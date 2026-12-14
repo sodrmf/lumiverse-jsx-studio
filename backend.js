@@ -260,52 +260,85 @@ var log = (level, ...a) => {
 };
 var errMsg = (e) => e && e.message ? String(e.message) : String(e);
 var errCode = (e) => /permission|denied|not granted/i.test(errMsg(e)) ? "PERMISSION_DENIED" : e && e.code || "ERROR";
-function storageKind() {
-  if (spindle && spindle.userStorage) return "user";
-  if (spindle && spindle.storage) return "extension";
-  return "memory";
+var preferred = /* @__PURE__ */ new Map();
+function available() {
+  const k = [];
+  if (spindle && spindle.userStorage) k.push("user");
+  if (spindle && spindle.storage) k.push("extension");
+  return k;
+}
+function withTimeout(p, ms = 6e3) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("\uC800\uC7A5\uC18C \uC751\uB2F5 \uC2DC\uAC04 \uCD08\uACFC")), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+function getJsonFrom(kind, path, userId) {
+  return kind === "user" ? spindle.userStorage.getJson(path, { fallback: null, userId }) : spindle.storage.getJson(path, { fallback: null });
+}
+function setJsonTo(kind, path, value, userId) {
+  return kind === "user" ? spindle.userStorage.setJson(path, value, { indent: 0, userId }) : spindle.storage.setJson(path, value, { indent: 0 });
 }
 async function readDoc(userId) {
   const warnings = [];
-  const kind = storageKind();
-  const tryRead = async (path) => {
-    if (kind === "user") return spindle.userStorage.getJson(path, { fallback: null, userId });
-    if (kind === "extension") return spindle.storage.getJson(path, { fallback: null });
-    return null;
-  };
-  if (kind === "memory") return { doc: memory.get(userId) || null, warnings };
-  let raw = null;
-  try {
-    raw = await tryRead(STATE_PATH);
-  } catch (e) {
-    warnings.push("\uC800\uC7A5\uB41C \uB370\uC774\uD130\uB97C \uC77D\uB294 \uC911 \uC624\uB958\uAC00 \uB098 \uBC31\uC5C5\uC744 \uD655\uC778\uD569\uB2C8\uB2E4: " + errMsg(e));
+  for (const kind of available()) {
+    let raw = null;
     try {
-      raw = await tryRead(BACKUP_PATH);
-      if (raw) warnings.push("\uBC31\uC5C5 \uD30C\uC77C\uC5D0\uC11C \uBCF5\uAD6C\uD588\uC2B5\uB2C8\uB2E4.");
-    } catch (e2) {
-      warnings.push("\uBC31\uC5C5\uB3C4 \uC77D\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4: " + errMsg(e2));
+      raw = await withTimeout(getJsonFrom(kind, STATE_PATH, userId));
+    } catch (e) {
+      warnings.push(`${kind === "user" ? "\uC0AC\uC6A9\uC790" : "\uD655\uC7A5 \uACF5\uC6A9"} \uC800\uC7A5\uC18C \uC77D\uAE30 \uC2E4\uD328: ${errMsg(e)}`);
+      try {
+        raw = await withTimeout(getJsonFrom(kind, BACKUP_PATH, userId));
+        if (raw) warnings.push("\uBC31\uC5C5 \uD30C\uC77C\uC5D0\uC11C \uBCF5\uAD6C\uD588\uC2B5\uB2C8\uB2E4.");
+      } catch {
+        raw = null;
+      }
+    }
+    if (raw && typeof raw === "object") {
+      const { state, warnings: w2 } = sanitizeState(raw.state);
+      warnings.push(...w2);
+      preferred.set(userId, kind);
+      return { doc: { rev: Number.isFinite(raw.rev) ? raw.rev : 1, state }, warnings, kind };
     }
   }
-  if (!raw || typeof raw !== "object") return { doc: null, warnings };
-  const { state, warnings: w2 } = sanitizeState(raw.state);
-  warnings.push(...w2);
-  return { doc: { rev: Number.isFinite(raw.rev) ? raw.rev : 1, state }, warnings };
+  const m = memory.get(userId);
+  if (m) return { doc: m, warnings, kind: "memory" };
+  return { doc: null, warnings, kind: preferred.get(userId) || available()[0] || "memory" };
 }
 async function writeDoc(userId, doc, prev) {
-  const kind = storageKind();
-  if (kind === "memory") {
-    memory.set(userId, doc);
-    return;
-  }
-  const put = (path, value) => kind === "user" ? spindle.userStorage.setJson(path, value, { indent: 0, userId }) : spindle.storage.setJson(path, value, { indent: 0 });
-  if (prev) {
+  const order = available();
+  const pref = preferred.get(userId);
+  if (pref && order.includes(pref)) order.sort((a, b) => a === pref ? -1 : b === pref ? 1 : 0);
+  let lastErr = null;
+  for (const kind of order) {
     try {
-      await put(BACKUP_PATH, { format: FORMAT_VERSION, rev: prev.rev, state: prev.state });
+      if (prev) {
+        try {
+          await withTimeout(setJsonTo(kind, BACKUP_PATH, { format: FORMAT_VERSION, rev: prev.rev, state: prev.state }, userId));
+        } catch (e) {
+          log("warn", "\uBC31\uC5C5 \uC800\uC7A5 \uC2E4\uD328(\uACC4\uC18D \uC9C4\uD589):", errMsg(e));
+        }
+      }
+      await withTimeout(setJsonTo(kind, STATE_PATH, { format: FORMAT_VERSION, rev: doc.rev, state: doc.state }, userId));
+      preferred.set(userId, kind);
+      return kind;
     } catch (e) {
-      log("warn", "\uBC31\uC5C5 \uC800\uC7A5 \uC2E4\uD328(\uACC4\uC18D \uC9C4\uD589):", errMsg(e));
+      lastErr = e;
+      log("warn", `${kind} \uC800\uC7A5\uC18C \uC4F0\uAE30 \uC2E4\uD328:`, errMsg(e));
     }
   }
-  await put(STATE_PATH, { format: FORMAT_VERSION, rev: doc.rev, state: doc.state });
+  if (order.length) throw lastErr || new Error("\uC800\uC7A5\uC18C\uC5D0 \uC4F0\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.");
+  memory.set(userId, doc);
+  return "memory";
 }
 async function getDoc(userId, fresh = false) {
   const c = cache.get(userId);
@@ -317,7 +350,8 @@ async function getDoc(userId, fresh = false) {
 }
 function send(userId, sessionId, msg) {
   try {
-    spindle.sendToFrontend(msg, userId, sessionId ? { frontendSessionId: sessionId } : void 0);
+    void sessionId;
+    spindle.sendToFrontend(msg, userId);
   } catch (e) {
     log("warn", "sendToFrontend \uC2E4\uD328", errMsg(e));
   }
@@ -341,11 +375,12 @@ async function handle(payload, userId, sessionId) {
   try {
     switch (req.type) {
       case "hello": {
-        const { doc, warnings } = await readDoc(userId);
+        const { doc, warnings, kind: _k } = await readDoc(userId);
         const d = doc || { rev: 0, state: emptyState() };
         cache.set(userId, { doc: d, at: Date.now() });
-        const kind = storageKind();
-        if (kind !== "user") warnings.push(kind === "extension" ? "\uC0AC\uC6A9\uC790\uBCC4 \uC800\uC7A5\uC18C\uB97C \uC4F8 \uC218 \uC5C6\uC5B4 \uD655\uC7A5 \uACF5\uC6A9 \uC800\uC7A5\uC18C\uB97C \uC0AC\uC6A9\uD569\uB2C8\uB2E4." : "\uC11C\uBC84 \uC800\uC7A5\uC18C\uB97C \uC4F8 \uC218 \uC5C6\uC5B4 \uBA54\uBAA8\uB9AC\uC5D0\uB9CC \uBCF4\uAD00\uD569\uB2C8\uB2E4(\uC11C\uBC84 \uC7AC\uC2DC\uC791 \uC2DC \uC0AC\uB77C\uC9D0).");
+        const kind = _k;
+        if (kind === "extension") warnings.push("\uC0AC\uC6A9\uC790\uBCC4 \uC800\uC7A5\uC18C\uB97C \uC4F8 \uC218 \uC5C6\uC5B4 \uD655\uC7A5 \uACF5\uC6A9 \uC800\uC7A5\uC18C\uB97C \uC0AC\uC6A9\uD569\uB2C8\uB2E4.");
+        else if (kind === "memory") warnings.push("\uC11C\uBC84 \uC800\uC7A5\uC18C\uB97C \uC4F8 \uC218 \uC5C6\uC5B4 \uBA54\uBAA8\uB9AC\uC5D0\uB9CC \uBCF4\uAD00\uD569\uB2C8\uB2E4(\uC11C\uBC84 \uC7AC\uC2DC\uC791 \uC2DC \uC0AC\uB77C\uC9D0).");
         return reply({ type: "state", state: d.state, rev: d.rev, warnings, storage: kind });
       }
       case "save": {
