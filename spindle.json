@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "name": "JSX Studio",
+  "identifier": "jsx_studio",
+  "author": "sodrmf",
+  "github": "https://github.com/sodrmf/lumiverse-jsx-studio",
+  "homepage": "https://github.com/sodrmf/lumiverse-jsx-studio",
+  "description": "AI 응답 속 JSX 호출문(<MyComponent a=\"…\" />)을 내가 등록한 React 컴포넌트로 렌더링합니다. 인라인/플로팅 창, 출력 지침 자동 삽입, 모바일 대응.",
+  "minimum_lumiverse_version": "1.2.5",
+  "entry_frontend": "frontend.js",
+  "entry_backend": "backend.js",
+  "permissions": ["interceptor", "chats", "chat_mutation", "characters", "generation"]
+}
