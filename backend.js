@@ -16,7 +16,8 @@ function defaultSettings() {
     allowActionsOnPastTurns: false,
     confirmBeforeSend: false,
     windowZIndex: 4e3,
-    showLauncher: false
+    showLauncher: false,
+    hideRawCalls: true
   };
 }
 function emptyState() {
@@ -100,7 +101,8 @@ function sanitizeComponent(raw, forceUntrusted = false) {
       renderMode: rm,
       inlinePosition: ip,
       followLatest: bool(st.followLatest, true),
-      injectPrompt: bool(st.injectPrompt, true)
+      injectPrompt: bool(st.injectPrompt, true),
+      designWidth: Math.min(1200, Math.max(200, Math.round(num(st.designWidth, 420))))
     },
     trusted: forceUntrusted ? false : bool(raw.trusted, false),
     trustedHash: forceUntrusted ? null : typeof raw.trustedHash === "string" ? raw.trustedHash : null,
@@ -119,7 +121,8 @@ function sanitizeWin(raw) {
     minimized: bool(raw.minimized, false),
     maximized: bool(raw.maximized, false),
     prev: rect(raw.prev),
-    followLatest: typeof raw.followLatest === "boolean" ? raw.followLatest : null
+    followLatest: typeof raw.followLatest === "boolean" ? raw.followLatest : null,
+    scale: bool(raw.scale, true)
   };
 }
 function sanitizeState(raw) {
@@ -134,7 +137,8 @@ function sanitizeState(raw) {
     allowActionsOnPastTurns: bool(s.allowActionsOnPastTurns, d.allowActionsOnPastTurns),
     confirmBeforeSend: bool(s.confirmBeforeSend, d.confirmBeforeSend),
     windowZIndex: Math.min(2147483e3, Math.max(1, Math.floor(num(s.windowZIndex, d.windowZIndex)))),
-    showLauncher: bool(s.showLauncher, d.showLauncher)
+    showLauncher: bool(s.showLauncher, d.showLauncher),
+    hideRawCalls: bool(s.hideRawCalls, d.hideRawCalls)
   };
   const names = /* @__PURE__ */ new Set();
   const ids = /* @__PURE__ */ new Set();
